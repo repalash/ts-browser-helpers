@@ -250,8 +250,12 @@
     outline: 2px solid var(--dialog-toast-action, #7cc4ff);
     outline-offset: 1px;
 }
-/* a 44 px target on a touch screen (after the rule above, so it wins); the negative margins keep the toast as small as it looks */
+/* a 44 px target on a touch screen (after the rule above, so it wins); the negative margins keep the toast as small as it looks.
+   The target sticks out 9px above and below a one-line toast, so the gap between toasts is 20px: two targets do not overlap */
 @media (pointer: coarse) {
+    .dialog-toasts {
+        gap: 20px;
+    }
     .dialog-toast-action {
         min-height: 44px;
         margin: -14px -8px -14px 0;
