@@ -79,6 +79,7 @@
     "@rollup/plugin-replace": "^6.0.2",
     "clean-package": "^2.2.0",
     "dts-js-extensions": "^0.1.0",
+    "happy-dom": "^21.0.4",
     "local-web-server": "^5.4.0",
     "rimraf": "^6.0.1",
     "rollup-plugin-license": "^3.0.1",

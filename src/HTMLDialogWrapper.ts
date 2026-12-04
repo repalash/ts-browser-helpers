@@ -221,10 +221,10 @@ function showToast(message: string, {kind = 'info', duration, container = docume
     host.appendChild(toast)
     start()
     // not a click: it would reach the click listeners of the page. The oldest toast without an action goes first, so a
-    // newer message doesn't take away a button someone may still want
+    // newer message doesn't take away a button someone may still want; never the new toast itself
     while (host.children.length > MAX_TOASTS) {
         const children = Array.from(host.children)
-        const old = children.find(c => !c.hasAttribute('data-action')) ?? children[0]
+        const old = children.find(c => c !== toast && !c.hasAttribute('data-action')) ?? children[0]
         const removeOld = toastRemovers.get(old)
         if (removeOld) removeOld()
         else old.remove()
