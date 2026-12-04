@@ -201,6 +201,7 @@ function showToast(message: string, {kind = 'info', duration, container = docume
             action.onClick()
         })
         toast.appendChild(button)
+        toast.dataset.action = ''
     }
     toast.addEventListener('click', remove)
     if (left > 0) {
@@ -217,14 +218,13 @@ function showToast(message: string, {kind = 'info', duration, container = docume
         })
     }
     toastRemovers.set(toast, remove)
-    if (action) toast.dataset.action = ''
     host.appendChild(toast)
     start()
     // not a click: it would reach the click listeners of the page. The oldest toast without an action goes first, so a
     // newer message doesn't take away a button someone may still want
     while (host.children.length > MAX_TOASTS) {
         const children = Array.from(host.children)
-        const old = children.find(c => !(c as HTMLElement).hasAttribute('data-action')) ?? children[0]
+        const old = children.find(c => !c.hasAttribute('data-action')) ?? children[0]
         const removeOld = toastRemovers.get(old)
         if (removeOld) removeOld()
         else old.remove()
