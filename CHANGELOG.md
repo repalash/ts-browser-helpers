@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `setUrlQueryParam` keeps the hash of the page (`#section`) when it replaces the URL with `history.replaceState`. Before, it dropped it; with `reload` it was already kept.
+
 ## 0.24.0
 
 ### Features

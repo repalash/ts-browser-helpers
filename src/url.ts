@@ -28,7 +28,7 @@ export function setUrlQueryParam(p: string, v: string|null, reload = false) { //
             params.delete(p)
     } else params.set(p, v)
     if (!reload)
-        window.history.replaceState({}, '', '?' + params.toString()) // todo: check if default state and set to /
+        window.history.replaceState({}, '', '?' + params.toString() + window.location.hash) // todo: check if default state and set to /
     else
         window.location.search = params.toString()
 }

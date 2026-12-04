@@ -28,9 +28,19 @@ for (const tab of tabs) {
     links.set(tab.id, a)
 }
 
+/** The id in the hash, decoded; the hash as it is when it is not valid percent-encoding (`#100%`) */
+function hashId() {
+    const hash = location.hash.slice(1)
+    try {
+        return decodeURIComponent(hash)
+    } catch {
+        return hash
+    }
+}
+
 /** The tab of the hash: `#dialogs`, or `#dialogs-alert` for one example in it */
 function tabOfHash() {
-    const hash = decodeURIComponent(location.hash.slice(1))
+    const hash = hashId()
     return tabs.find(t => hash === t.id || hash.startsWith(t.id + '-')) ?? tabs[0]
 }
 
@@ -55,9 +65,11 @@ function show() {
     }
     links.get(tab.id)!.scrollIntoView({block: 'nearest', inline: 'nearest'})
     document.title = `${tab.title} - ts-browser-helpers examples`
-    // a link to one example scrolls to it
-    const target = location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null
-    if (target && target !== panel && panel.contains(target)) target.scrollIntoView()
+    // a link to one example scrolls to it, after the examples of a new tab have made their controls (they run in a
+    // microtask) so the cards above it have their size; a link to a tab starts at its top
+    const target = location.hash.length > 1 ? document.getElementById(hashId()) : null
+    if (target && target !== panel && panel.contains(target)) requestAnimationFrame(() => target.scrollIntoView())
+    else window.scrollTo(0, 0)
 }
 
 // search: every example of every tab, read from the tabs' sources (no example runs until its tab opens)
@@ -110,7 +122,7 @@ function renderResults() {
 
 // a result for the example the hash already names: no hashchange, so open it here
 function openResult(href: string) {
-    if (href === decodeURIComponent(location.hash) || href === location.hash) show()
+    if (href === '#' + hashId() || href === location.hash) show()
     else location.hash = href
 }
 results.addEventListener('click', (e) => {
