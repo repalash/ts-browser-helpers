@@ -283,6 +283,22 @@ describe('JSUndoManager with async commands', () => {
         error.mockRestore()
     })
 
+    it('execute() resolves a preset when it runs, after a running command, from the state it left', async() => {
+        const m = manager()
+        const state = {value: 0}
+        m.presets.increment = () => {
+            const to = state.value + 1 // read when the preset is resolved
+            return {redo: () => { state.value = to }, undo: () => { state.value = to - 1 }}
+        }
+        m.record({redo: () => undefined, undo: async() => { await later(); state.value += 10 }})
+        m.undo() // adds 10, later
+        m.execute({type: 'increment'})
+        await m.settled()
+        expect(state.value).toBe(11)
+        expect(() => m.execute({type: 'missing'})).toThrow('Preset command not found')
+        expect(m.getSize()).toBe(1) // the missing preset was not recorded
+    })
+
     it('execute() waits for a running command too', async() => {
         const m = manager()
         const order: string[] = []

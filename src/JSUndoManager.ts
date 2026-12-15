@@ -338,7 +338,10 @@ export class JSUndoManager {
     execute(command: JSUndoManagerCommand) {
         if(!this.enabled) return
 
-        const command1 = this._rc(command);
+        // a preset that does not exist throws here, before anything is recorded; the preset itself is resolved when
+        // the command runs (after a command still running), so it sees the state the commands before it left
+        const type = (command as JSUndoManagerCommand2).type
+        if (type && typeof this.presets[type] !== 'function') this._rc(command)
 
         // Record the command itself. This used to be `this.record.apply(this, command1)`, which passed the
         // command object as the argument list, so `record` received `undefined` and pushed it onto the stack.
@@ -346,7 +349,10 @@ export class JSUndoManager {
         this._record(command, false);
 
         this.log("Executing function...");
-        this._run(() => command1.redo.apply(command1));
+        this._run(() => {
+            const command1 = this._rc(command)
+            return command1.redo.apply(command1)
+        });
         this._changed('record', command);
 
         return this;
