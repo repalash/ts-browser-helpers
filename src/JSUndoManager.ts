@@ -135,6 +135,10 @@ export class JSUndoManager {
      * Resolves when the commands that {@link undo}, {@link redo} and {@link execute} started have finished. A command
      * may be async (its `undo` or `redo` returns a promise, like a change that waits for the next frame): the next one
      * starts after it, in order, and a caller that needs the result waits here. Resolves at once when none is running.
+     *
+     * A command returns a promise only when its work finishes later: a promise, even one already resolved, makes the
+     * next command wait for it, at least until the microtask queue runs. A command that is done when it returns
+     * returns nothing, and a second undo in the same tick then runs at once, as before.
      */
     settled(): Promise<void> {
         return this._pending ?? Promise.resolve()
