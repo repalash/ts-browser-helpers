@@ -2,7 +2,13 @@
 
 ## Unreleased
 
+### Features
+
+- **Undo:** `JSUndoManager.settled()` resolves when the commands that `undo`, `redo` and `execute` started have finished.
+
 ### Fixes
+
+- **Undo:** `JSUndoManager` runs async commands (an `undo` or `redo` that returns a promise) one after the other. Before, `undo()` and `redo()` dropped the promise, so a quick second undo started while the first was still running: an async step that set a value in two stages, then an ordinary step of the same value undone right after, could leave the value at the middle stage. A command now runs at once when none is running (a sync command still takes effect before `undo()` returns), else after the running one; a command that fails is logged and does not stop the ones after it. The stack pointer and the change events still move at once.
 
 - `setUrlQueryParam` keeps the hash of the page (`#section`) when it replaces the URL with `history.replaceState`. Before, it dropped it; with `reload` it was already kept.
 

@@ -128,6 +128,39 @@ export class JSUndoManager {
 
     private _changeListeners = new Set<(e: JSUndoManagerChangeEvent) => void>()
 
+    // the command that undo, redo or execute started and that has not finished: an async one (it returned a promise)
+    private _pending?: Promise<void>
+
+    /**
+     * Resolves when the commands that {@link undo}, {@link redo} and {@link execute} started have finished. A command
+     * may be async (its `undo` or `redo` returns a promise, like a change that waits for the next frame): the next one
+     * starts after it, in order, and a caller that needs the result waits here. Resolves at once when none is running.
+     */
+    settled(): Promise<void> {
+        return this._pending ?? Promise.resolve()
+    }
+
+    /**
+     * Runs a command's undo or redo: at once when no command is running (a sync command takes effect before undo()
+     * returns, as always), else after the running one, so async commands never overlap (two quick undos of async
+     * steps run one after the other, each from the value the one before left)
+     */
+    private _run(fn: () => unknown) {
+        if (!this._pending) {
+            const r = fn()
+            if (r && typeof (r as Promise<unknown>).then === 'function') this._track(r as Promise<unknown>)
+            return
+        }
+        this._track(this._pending.then(fn))
+    }
+
+    private _track(p: Promise<unknown>) {
+        // a command that fails does not stop the ones after it
+        const done: Promise<void> = p.then(() => undefined, e => { console.error('JSUndoManager: a command failed', e) })
+        this._pending = done
+        void done.then(() => { if (this._pending === done) this._pending = undefined })
+    }
+
     /**
      * Be told whenever the stack changes: a step recorded, undone, redone or replaced, the stack reset,
      * the limit changed, or the manager enabled/disabled. An undo history list or a menu's enabled state
@@ -309,7 +342,7 @@ export class JSUndoManager {
         this._record(command, false);
 
         this.log("Executing function...");
-        command1.redo.apply(command1);
+        this._run(() => command1.redo.apply(command1));
         this._changed('record', command);
 
         return this;
@@ -368,7 +401,8 @@ export class JSUndoManager {
     }
 
     /**
-     * Undo previous command if possible
+     * Undo previous command if possible. The stack pointer moves at once; the command runs at once, or after a command
+     * still running (an async one), and {@link settled} resolves when it has finished.
      * @returns {JSUndoManager}
      */
     undo() {
@@ -381,7 +415,8 @@ export class JSUndoManager {
 
         this.sp--;
 
-        this._rc(command).undo();
+        // the preset is resolved when the command runs: after the one running now, for an async one
+        this._run(() => this._rc(command).undo());
         this._changed('undo', command);
 
         return this;
@@ -403,7 +438,7 @@ export class JSUndoManager {
     }
 
     /**
-     * Redo the command which was previously undone
+     * Redo the command which was previously undone. As {@link undo}: it runs after a command still running.
      * @returns {JSUndoManager}
      */
     redo() {
@@ -416,7 +451,7 @@ export class JSUndoManager {
 
         this.sp++;
 
-        this._rc(command).redo();
+        this._run(() => this._rc(command).redo());
         this._changed('redo', command);
 
         return this;

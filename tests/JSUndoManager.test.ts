@@ -234,3 +234,62 @@ describe('JSUndoManager hot keys', () => {
         expect(state.value).toBe(0)
     })
 })
+
+describe('JSUndoManager with async commands', () => {
+    const later = (ms = 5) => new Promise(r => setTimeout(r, ms))
+
+    it('runs them one after the other: a quick second undo waits for the first', async() => {
+        const m = manager()
+        const state = {x: 0}
+        // an ordinary edit 0 → 1, then a step that sets 2 then 3, awaiting between (a script's step, a change at the next frame)
+        m.record({redo: () => { state.x = 1 }, undo: () => { state.x = 0 }})
+        state.x = 1
+        m.record({
+            redo: async() => { state.x = 2; await later(); state.x = 3 },
+            undo: async() => { state.x = 2; await later(); state.x = 1 },
+        })
+        state.x = 3
+        m.undo()
+        m.undo() // before the first has finished
+        expect(m.sp).toBe(-1) // the pointer moves at once
+        await m.settled()
+        expect(state.x).toBe(0)
+        m.redo()
+        m.redo()
+        await m.settled()
+        expect(state.x).toBe(3)
+    })
+
+    it('a sync command still runs before undo() returns, when nothing is running', () => {
+        const m = manager()
+        let value = 1
+        m.record({redo: () => { value = 1 }, undo: () => { value = 0 }})
+        m.undo()
+        expect(value).toBe(0)
+        return expect(m.settled()).resolves.toBeUndefined()
+    })
+
+    it('a command that fails does not stop the ones after it', async() => {
+        const m = manager()
+        const log: string[] = []
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        m.record({redo: () => log.push('redo a'), undo: () => log.push('undo a')})
+        m.record({redo: () => undefined, undo: async() => { await later(); throw new Error('boom') }})
+        m.undo()
+        m.undo()
+        await m.settled()
+        expect(log).toEqual(['undo a'])
+        expect(error).toHaveBeenCalledWith('JSUndoManager: a command failed', expect.any(Error))
+        error.mockRestore()
+    })
+
+    it('execute() waits for a running command too', async() => {
+        const m = manager()
+        const order: string[] = []
+        m.record({redo: () => undefined, undo: async() => { await later(); order.push('undo') }})
+        m.undo()
+        m.execute({redo: () => order.push('execute'), undo: () => undefined})
+        await m.settled()
+        expect(order).toEqual(['undo', 'execute'])
+    })
+})
