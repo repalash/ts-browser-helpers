@@ -6,6 +6,7 @@
 
 - **Undo:** `JSUndoManager.settled()` resolves when the commands that `undo`, `redo` and `execute` started have finished.
 - **Undo:** `JSUndoManager.pending` counts those commands that have not finished: the async one running and the ones waiting after it. The change listeners get the new `'pending'` action each time it changes, so an app can show "Undoing…" while a slow step runs. Sync commands never change it.
+- **Undo:** the type of the change events, `JSUndoManagerChangeEvent`, is exported.
 
 ### Fixes
 
