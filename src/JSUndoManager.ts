@@ -159,6 +159,8 @@ export class JSUndoManager {
         return this._pendingCount
     }
 
+    // the listeners are told after the command is in the queue: settled() then waits for it, and an undo they start
+    // runs after it
     private _addPending(n: number) {
         this._pendingCount += n
         this._changed('pending')
@@ -173,14 +175,14 @@ export class JSUndoManager {
         if (!this._pending) {
             const r = fn()
             if (r && typeof (r as Promise<unknown>).then === 'function') {
-                this._addPending(1)
                 this._track(r as Promise<unknown>)
+                this._addPending(1)
             }
             return
         }
         // waiting after the running one: it counts from now, even if it turns out to be sync
-        this._addPending(1)
         this._track(this._pending.then(fn))
+        this._addPending(1)
     }
 
     private _track(p: Promise<unknown>) {

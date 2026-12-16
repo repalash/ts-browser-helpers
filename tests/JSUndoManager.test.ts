@@ -349,6 +349,26 @@ describe('JSUndoManager with async commands', () => {
         expect(resolved).toBe(true)
     })
 
+    it('a listener told of a new pending command waits for it in settled(), and its own undo runs after it', async() => {
+        const m = manager()
+        const state = {x: 2}
+        const order: string[] = []
+        m.record({redo: () => undefined, undo: () => { order.push('undo a'); state.x = 0 }})
+        m.record({redo: () => undefined, undo: async() => { await later(); order.push('undo b'); state.x = 1 }})
+        let seen: number | undefined
+        let undone = false
+        m.addChangeListener(e => {
+            if (e.action !== 'pending' || m.pending !== 1 || undone) return
+            undone = true
+            void m.settled().then(() => { seen = state.x })
+            m.undo() // undo a: after b
+        })
+        m.undo()
+        await m.settled()
+        expect(order).toEqual(['undo b', 'undo a'])
+        expect(seen).not.toBe(2)
+    })
+
     it('a failed command leaves pending', async() => {
         const m = manager()
         const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
