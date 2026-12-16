@@ -397,6 +397,27 @@ describe('JSUndoManager with async commands', () => {
         expect(settled).toBe(true)
     })
 
+    it('settled() called from inside a command that turns out async waits for it', async() => {
+        const m = manager()
+        let finish!: () => void
+        let fromInside: Promise<void> | undefined
+        m.record({redo: () => undefined, undo: () => {
+            fromInside = m.settled() // an app's listener, while the command starts
+            return new Promise<void>(r => { finish = r })
+        }})
+        m.undo()
+        let resolved = false
+        void fromInside!.then(() => { resolved = true })
+        await later()
+        expect(resolved).toBe(false)
+        expect(m.pending).toBe(1)
+        finish()
+        await m.settled()
+        await Promise.resolve()
+        expect(resolved).toBe(true)
+        expect(m.pending).toBe(0)
+    })
+
     it('a sync command that undoes again from inside runs the inner one right after it', async() => {
         const m = manager()
         const order: string[] = []

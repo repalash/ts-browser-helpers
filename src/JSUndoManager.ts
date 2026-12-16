@@ -192,22 +192,19 @@ export class JSUndoManager {
             throw e
         }
         const isAsync = !!r && typeof (r as Promise<unknown>).then === 'function'
-        if (this._pending === reserved) {
-            // none was started inside: the queue holds this command only when it is async, as before
-            this._pending = undefined
+        if (!isAsync) {
+            // with none started inside, the queue is empty again when a sync command returns, as before
+            if (this._pending === reserved) this._pending = undefined
             release()
-            if (isAsync) {
-                this._track(r as Promise<unknown>)
-                this._addPending(1)
-            }
             return
         }
-        // the ones started inside wait for `reserved`: free it when this command is done
-        if (!isAsync) return release()
+        // `reserved` stays the queue (and what settled() gave out while the command started) until it is done; the
+        // commands started inside wait for it
         this._addPending(1)
         void (r as Promise<unknown>)
             .then(undefined, e => { console.error('JSUndoManager: a command failed', e) })
             .then(() => {
+                if (this._pending === reserved) this._pending = undefined
                 this._addPending(-1)
                 release()
             })
