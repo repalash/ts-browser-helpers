@@ -73,8 +73,11 @@ function isMacPlatform() {
  * @category Undo
  */
 export interface JSUndoManagerChangeEvent {
-    /** What happened to the stack. */
-    action: 'record' | 'undo' | 'redo' | 'replace' | 'reset' | 'limit' | 'enabled'
+    /**
+     * What happened to the stack. `'pending'`: the count of commands still running or waiting
+     * ({@link JSUndoManager.pending}) changed; only async commands change it.
+     */
+    action: 'record' | 'undo' | 'redo' | 'replace' | 'reset' | 'limit' | 'enabled' | 'pending'
     manager: JSUndoManager
     /** The command recorded, undone, redone or put in by `replaceLast`, when there is one. */
     command?: JSUndoManagerCommand
@@ -144,6 +147,23 @@ export class JSUndoManager {
         return this._pending ?? Promise.resolve()
     }
 
+    private _pendingCount = 0
+
+    /**
+     * How many commands that {@link undo}, {@link redo} and {@link execute} started have not finished: the async one
+     * running and the ones waiting after it. A command that is done when it returns never counts, so this stays 0 for
+     * sync commands. The change listeners get the `'pending'` action each time it changes: a UI shows that the app is
+     * still busy (like "Undoing…") while it is above 0, and {@link settled} resolves when it is back to 0.
+     */
+    get pending(): number {
+        return this._pendingCount
+    }
+
+    private _addPending(n: number) {
+        this._pendingCount += n
+        this._changed('pending')
+    }
+
     /**
      * Runs a command's undo or redo: at once when no command is running (a sync command takes effect before undo()
      * returns, as always), else after the running one, so async commands never overlap (two quick undos of async
@@ -152,9 +172,14 @@ export class JSUndoManager {
     private _run(fn: () => unknown) {
         if (!this._pending) {
             const r = fn()
-            if (r && typeof (r as Promise<unknown>).then === 'function') this._track(r as Promise<unknown>)
+            if (r && typeof (r as Promise<unknown>).then === 'function') {
+                this._addPending(1)
+                this._track(r as Promise<unknown>)
+            }
             return
         }
+        // waiting after the running one: it counts from now, even if it turns out to be sync
+        this._addPending(1)
         this._track(this._pending.then(fn))
     }
 
@@ -162,7 +187,11 @@ export class JSUndoManager {
         // a command that fails does not stop the ones after it
         const done: Promise<void> = p.then(() => undefined, e => { console.error('JSUndoManager: a command failed', e) })
         this._pending = done
-        void done.then(() => { if (this._pending === done) this._pending = undefined })
+        // before the next command starts (it is chained on `done` later): settled() is resolved when pending is 0
+        void done.then(() => {
+            if (this._pending === done) this._pending = undefined
+            this._addPending(-1)
+        })
     }
 
     /**

@@ -308,4 +308,55 @@ describe('JSUndoManager with async commands', () => {
         await m.settled()
         expect(order).toEqual(['undo', 'execute'])
     })
+
+    it('pending counts the running and the waiting commands, and tells the listeners', async() => {
+        const m = manager()
+        const counts: number[] = []
+        m.addChangeListener(e => { if (e.action === 'pending') counts.push(e.manager.pending) })
+        m.record({redo: () => undefined, undo: () => undefined}) // sync, waits after the async one
+        m.record({redo: async() => { await later() }, undo: async() => { await later() }})
+        m.undo()
+        expect(m.pending).toBe(1)
+        m.undo()
+        expect(m.pending).toBe(2)
+        await m.settled()
+        expect(m.pending).toBe(0)
+        expect(counts).toEqual([1, 2, 1, 0])
+    })
+
+    it('sync commands never change pending', () => {
+        const m = manager()
+        const actions: string[] = []
+        m.addChangeListener(e => actions.push(e.action))
+        m.execute({redo: () => undefined, undo: () => undefined})
+        m.undo()
+        m.redo()
+        expect(m.pending).toBe(0)
+        expect(actions).toEqual(['record', 'undo', 'redo'])
+    })
+
+    it('settled() is resolved when a listener sees pending go back to 0', async() => {
+        const m = manager()
+        let atZero: Promise<void> | undefined
+        m.addChangeListener(e => { if (e.action === 'pending' && m.pending === 0) atZero = m.settled() })
+        m.record({redo: async() => undefined, undo: async() => { await later() }})
+        m.undo()
+        await m.settled()
+        expect(atZero).toBeDefined()
+        let resolved = false
+        void atZero!.then(() => { resolved = true })
+        await Promise.resolve()
+        expect(resolved).toBe(true)
+    })
+
+    it('a failed command leaves pending', async() => {
+        const m = manager()
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        m.record({redo: () => undefined, undo: async() => { await later(); throw new Error('boom') }})
+        m.undo()
+        expect(m.pending).toBe(1)
+        await m.settled()
+        expect(m.pending).toBe(0)
+        error.mockRestore()
+    })
 })
