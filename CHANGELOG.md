@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- **Dialogs:** `toast()` returns the toast (`IDialogToast`), whose `close()` removes it before its time, like an "Undoing…" toast once the undo is done. `IDialogWrapper.toast` may still return nothing (the browser's wrapper shows no toast), so a caller writes `toast(...)?.close()`.
+
 ### Fixes
 
 - `setUrlQueryParam` keeps the hash of the page (`#section`) when it replaces the URL with `history.replaceState`. Before, it dropped it; with `reload` it was already kept.

@@ -32,3 +32,23 @@ describe('htmlDialogWrapper.toast: at most 3 toasts', () => {
         expect(texts()).toEqual(['a2', 'a3', 'failed'])
     })
 })
+
+describe('htmlDialogWrapper.toast: the returned toast', () => {
+    it('close() removes it before its time, and again does nothing', () => {
+        const t = htmlDialogWrapper.toast!('Undoing…', {duration: 0})
+        htmlDialogWrapper.toast!('other', {duration: 0})
+        expect(texts()).toEqual(['Undoing…', 'other'])
+        t?.close()
+        expect(texts()).toEqual(['other'])
+        t?.close()
+        expect(texts()).toEqual(['other'])
+    })
+
+    it('close() after a newer toast took it out does nothing', () => {
+        const t = htmlDialogWrapper.toast!('a', {duration: 0})
+        for (const m of ['b', 'c', 'd']) htmlDialogWrapper.toast!(m, {duration: 0})
+        expect(texts()).toEqual(['b', 'c', 'd'])
+        t?.close()
+        expect(texts()).toEqual(['b', 'c', 'd'])
+    })
+})
