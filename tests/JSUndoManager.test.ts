@@ -369,6 +369,50 @@ describe('JSUndoManager with async commands', () => {
         expect(seen).not.toBe(2)
     })
 
+    it('a command started from inside a running one waits for it; settled() waits for both', async() => {
+        const m = manager()
+        const order: string[] = []
+        const finish: Record<string, () => void> = {}
+        const step = (name: string, inside?: () => void) => () => {
+            order.push('start ' + name)
+            inside?.()
+            return new Promise<void>(r => { finish[name] = () => { order.push('end ' + name); r() } })
+        }
+        m.record({redo: () => undefined, undo: step('a')})
+        m.record({redo: () => undefined, undo: step('b', () => m.undo())}) // its undo undoes again, synchronously
+        m.undo()
+        expect(order).toEqual(['start b']) // a waits
+        expect(m.pending).toBe(2)
+        let settled = false
+        void m.settled().then(() => { settled = true })
+        finish.b()
+        await later()
+        expect(order).toEqual(['start b', 'end b', 'start a'])
+        expect(settled).toBe(false)
+        expect(m.pending).toBe(1)
+        finish.a()
+        await m.settled()
+        expect(m.pending).toBe(0)
+        await Promise.resolve()
+        expect(settled).toBe(true)
+    })
+
+    it('a sync command that undoes again from inside runs the inner one right after it', async() => {
+        const m = manager()
+        const order: string[] = []
+        m.record({redo: () => undefined, undo: () => { order.push('a') }})
+        m.record({redo: () => undefined, undo: () => { m.undo(); order.push('b') }})
+        m.undo()
+        expect(order).toEqual(['b'])
+        await m.settled()
+        expect(order).toEqual(['b', 'a'])
+        expect(m.pending).toBe(0)
+        // and the next undo with nothing running is sync again
+        m.record({redo: () => undefined, undo: () => { order.push('c') }})
+        m.undo()
+        expect(order).toEqual(['b', 'a', 'c'])
+    })
+
     it('a failed command leaves pending', async() => {
         const m = manager()
         const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)

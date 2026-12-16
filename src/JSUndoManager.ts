@@ -172,17 +172,45 @@ export class JSUndoManager {
      * steps run one after the other, each from the value the one before left)
      */
     private _run(fn: () => unknown) {
-        if (!this._pending) {
-            const r = fn()
-            if (r && typeof (r as Promise<unknown>).then === 'function') {
+        if (this._pending) {
+            // waiting after the running one: it counts from now, even if it turns out to be sync
+            this._track(this._pending.then(fn))
+            this._addPending(1)
+            return
+        }
+        // the queue is held while the command runs: a command started from inside it (an app's listener that undoes
+        // again) waits until this one has finished, instead of running beside it
+        let release!: () => void
+        const reserved = new Promise<void>(r => { release = r })
+        this._pending = reserved
+        let r: unknown
+        try {
+            r = fn()
+        } catch (e) {
+            if (this._pending === reserved) this._pending = undefined
+            release()
+            throw e
+        }
+        const isAsync = !!r && typeof (r as Promise<unknown>).then === 'function'
+        if (this._pending === reserved) {
+            // none was started inside: the queue holds this command only when it is async, as before
+            this._pending = undefined
+            release()
+            if (isAsync) {
                 this._track(r as Promise<unknown>)
                 this._addPending(1)
             }
             return
         }
-        // waiting after the running one: it counts from now, even if it turns out to be sync
-        this._track(this._pending.then(fn))
+        // the ones started inside wait for `reserved`: free it when this command is done
+        if (!isAsync) return release()
         this._addPending(1)
+        void (r as Promise<unknown>)
+            .then(undefined, e => { console.error('JSUndoManager: a command failed', e) })
+            .then(() => {
+                this._addPending(-1)
+                release()
+            })
     }
 
     private _track(p: Promise<unknown>) {
