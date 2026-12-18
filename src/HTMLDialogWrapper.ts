@@ -1,4 +1,4 @@
-import {IDialogChooseOption, IDialogToastOptions, IDialogWrapper} from './DialogWrapper'
+import {IDialogChooseOption, IDialogToast, IDialogToastOptions, IDialogWrapper} from './DialogWrapper'
 import cssTemplate from './HTMLDialogWrapper.css?inline'
 import {escapeHtml} from "./text";
 
@@ -161,7 +161,7 @@ function toastHost(container: HTMLElement) {
     return host
 }
 
-function showToast(message: string, {kind = 'info', duration, container = document.body, action}: IDialogToastOptions = {}) {
+function showToast(message: string, {kind = 'info', duration, container = document.body, action}: IDialogToastOptions = {}): IDialogToast {
     setupStyle()
     const host = toastHost(container)
     const toast = document.createElement('div')
@@ -229,6 +229,7 @@ function showToast(message: string, {kind = 'info', duration, container = docume
         if (removeOld) removeOld()
         else old.remove()
     }
+    return {close: remove}
 }
 
 /**

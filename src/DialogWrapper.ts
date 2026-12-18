@@ -42,6 +42,15 @@ export interface IDialogToastOptions {
 }
 
 /**
+ * A toast that is shown ({@link IDialogWrapper.toast}): close it when what it tells is over, like "Undoing…" once the
+ * undo is done. A toast with `duration: 0` stays until this or a click.
+ */
+export interface IDialogToast {
+    /** Removes the toast now; nothing happens when it is already gone (its time ran out, a click, a newer toast) */
+    close: () => void
+}
+
+/**
  * A simple interface for dialog wrappers that can be used to abstract away the browser's built-in dialog methods or custom implementations.
  * @category Browser
  */
@@ -61,8 +70,10 @@ export interface IDialogWrapper {
     /**
      * A short message that goes away by itself, like "Link copied" or an error of an action. It does not wait for the
      * person and takes no focus. Optional, so existing implementations of this interface stay valid.
+     * Returns the toast, to close it before its time ({@link IDialogToast}); a wrapper that shows none (the browser's,
+     * or an app's that shows nothing for this one) may return nothing, so a caller writes `toast(...)?.close()`.
      */
-    toast?: (message: string, options?: IDialogToastOptions) => void
+    toast?: (message: string, options?: IDialogToastOptions) => IDialogToast | void
 }
 
 /**
