@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.25.1
+
+### Fixes
+
+- **Undo:** `execute()` keeps no step when the command throws at once (its preset on bad input, or its `redo`). Since 0.25.0 the step stayed on the stack, with no `record` event, and undoing it threw again.
+- **Undo:** `reset()` clears the queue of async commands. A command whose promise never settled held it for good, so every later undo, redo and execute waited behind it. After a reset what was still waiting does not run (it belonged to the old stack), `pending` is 0 and `settled()` resolves.
+- **Undo:** the change listeners get the `'pending'` action since 0.25.0. A listener that treats every event as a change of the stack (a dirty flag, an autosave) skips it.
+
 ## 0.25.0
 
 ### Features

@@ -434,6 +434,57 @@ describe('JSUndoManager with async commands', () => {
         expect(order).toEqual(['b', 'a', 'c'])
     })
 
+    it('execute(): a command whose preset (or redo) throws at once is not kept', () => {
+        const m = manager()
+        m.execute({redo: () => undefined, undo: () => undefined})
+        m.presets.bad = () => { throw new Error('bad input') }
+        const actions: string[] = []
+        m.addChangeListener(e => actions.push(e.action))
+        expect(() => m.execute({type: 'bad'})).toThrow('bad input')
+        expect(() => m.execute({redo: () => { throw new Error('no') }, undo: () => undefined})).toThrow('no')
+        expect([m.getSize(), m.sp]).toEqual([1, 0])
+        expect(actions).toEqual([])
+    })
+
+    it('reset() ends a command that never finishes: the next undo runs, and what waited behind it never does', async() => {
+        const m = manager()
+        let stale = false
+        m.record({redo: () => undefined, undo: () => { stale = true }})
+        m.record({redo: () => undefined, undo: () => new Promise<void>(() => undefined)}) // never settles
+        m.undo()
+        m.undo() // waits behind it
+        expect(m.pending).toBe(2)
+        const counts: number[] = []
+        m.addChangeListener(e => { if (e.action === 'pending') counts.push(m.pending) })
+        m.reset()
+        expect(m.pending).toBe(0)
+        expect(counts).toEqual([0])
+        await expect(m.settled()).resolves.toBeUndefined()
+        let ran = false
+        m.record({redo: () => undefined, undo: () => { ran = true }})
+        m.undo()
+        expect(ran).toBe(true) // at once, not behind the stuck one
+        await later()
+        expect(stale).toBe(false)
+        expect(m.pending).toBe(0)
+    })
+
+    it('reset() during an async command: its end does not change the new queue\'s count', async() => {
+        const m = manager()
+        let finish!: () => void
+        m.record({redo: () => undefined, undo: () => new Promise<void>(r => { finish = r })})
+        m.undo()
+        m.reset()
+        m.record({redo: () => undefined, undo: () => later(20)})
+        m.undo()
+        expect(m.pending).toBe(1)
+        finish()
+        await later(5)
+        expect(m.pending).toBe(1) // still the new one
+        await m.settled()
+        expect(m.pending).toBe(0)
+    })
+
     it('a failed command leaves pending', async() => {
         const m = manager()
         const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)

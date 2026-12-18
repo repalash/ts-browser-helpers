@@ -161,6 +161,10 @@ export class JSUndoManager {
 
     // the listeners are told after the command is in the queue: settled() then waits for it, and an undo they start
     // runs after it
+    // the queue's generation: reset() starts a new one, and what the old one still has running or waiting no longer
+    // counts, holds the queue or runs
+    private _queueGen = 0
+
     private _addPending(n: number) {
         this._pendingCount += n
         this._changed('pending')
@@ -172,9 +176,11 @@ export class JSUndoManager {
      * steps run one after the other, each from the value the one before left)
      */
     private _run(fn: () => unknown) {
+        const gen = this._queueGen
         if (this._pending) {
-            // waiting after the running one: it counts from now, even if it turns out to be sync
-            this._track(this._pending.then(fn))
+            // waiting after the running one: it counts from now, even if it turns out to be sync. After a reset it does
+            // not run: it belongs to the stack that is gone
+            this._track(this._pending.then(() => gen === this._queueGen ? fn() : undefined))
             this._addPending(1)
             return
         }
@@ -204,9 +210,10 @@ export class JSUndoManager {
         void (r as Promise<unknown>)
             .then(undefined, e => { console.error('JSUndoManager: a command failed', e) })
             .then(() => {
+                release()
+                if (gen !== this._queueGen) return
                 if (this._pending === reserved) this._pending = undefined
                 this._addPending(-1)
-                release()
             })
     }
 
@@ -215,7 +222,9 @@ export class JSUndoManager {
         const done: Promise<void> = p.then(() => undefined, e => { console.error('JSUndoManager: a command failed', e) })
         this._pending = done
         // before the next command starts (it is chained on `done` later): settled() is resolved when pending is 0
+        const gen = this._queueGen
         void done.then(() => {
+            if (gen !== this._queueGen) return
             if (this._pending === done) this._pending = undefined
             this._addPending(-1)
         })
@@ -405,10 +414,20 @@ export class JSUndoManager {
         this._record(command, false);
 
         this.log("Executing function...");
-        this._run(() => {
-            const command1 = this._rc(command)
-            return command1.redo.apply(command1)
-        });
+        const at = this.sp
+        try {
+            this._run(() => {
+                const command1 = this._rc(command)
+                return command1.redo.apply(command1)
+            });
+        } catch (e) {
+            // it threw at once (its preset, or its redo): the step is not kept, as nothing was done
+            if (this.stack[at] === command) {
+                this.stack.splice(at, 1)
+                this.sp = at - 1
+            }
+            throw e
+        }
         this._changed('record', command);
 
         return this;
@@ -468,7 +487,8 @@ export class JSUndoManager {
 
     /**
      * Undo previous command if possible. The stack pointer moves at once; the command runs at once, or after a command
-     * still running (an async one), and {@link settled} resolves when it has finished.
+     * still running (an async one), and {@link settled} resolves when it has finished. A command that throws: when it
+     * runs at once, undo() throws; when it waits after an async one, the error is logged (console.error).
      * @returns {JSUndoManager}
      */
     undo() {
@@ -566,6 +586,14 @@ export class JSUndoManager {
         this.log("reset");
         this.stack = [];
         this.sp = -1;
+        // a command that never finishes would hold the queue for good: the queue starts again, and what it still had
+        // waiting does not run (settled() resolves at once, pending is 0)
+        if (this._pending || this._pendingCount) {
+            this._queueGen++
+            this._pending = undefined
+            this._pendingCount = 0
+            this._changed('pending')
+        }
         this._changed('reset');
         return this;
     }
