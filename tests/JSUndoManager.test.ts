@@ -485,6 +485,19 @@ describe('JSUndoManager with async commands', () => {
         expect(m.pending).toBe(0)
     })
 
+    it('a command that resets the manager and returns a promise is not counted', async() => {
+        const m = manager()
+        m.execute({redo: () => { m.reset(); return later() }, undo: () => undefined})
+        expect(m.pending).toBe(0)
+        await later(10)
+        expect(m.pending).toBe(0)
+        expect(m.getSize()).toBe(0)
+        let ran = false
+        m.record({redo: () => undefined, undo: () => { ran = true }})
+        m.undo()
+        expect(ran).toBe(true)
+    })
+
     it('a failed command leaves pending', async() => {
         const m = manager()
         const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)

@@ -198,6 +198,11 @@ export class JSUndoManager {
             throw e
         }
         const isAsync = !!r && typeof (r as Promise<unknown>).then === 'function'
+        if (gen !== this._queueGen) {
+            // the command reset the manager: it belongs to the stack that is gone, and the new queue does not count it
+            release()
+            return
+        }
         if (!isAsync) {
             // with none started inside, the queue is empty again when a sync command returns, as before
             if (this._pending === reserved) this._pending = undefined
