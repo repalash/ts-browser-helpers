@@ -428,10 +428,12 @@ export class JSUndoManager {
                 return command1.redo.apply(command1)
             });
         } catch (e) {
-            // it threw at once (its preset, or its redo): the step is not kept, as nothing was done
-            if (this.stack[at] === command) {
-                this.stack.splice(at, 1)
-                this.sp = at - 1
+            // it threw at once (its preset, or its redo): the step is not kept, as nothing was done. Steps recorded
+            // after it (a command it executed from inside) stay, and so does where the pointer is among them
+            const i = this.stack[at] === command ? at : this.stack.lastIndexOf(command)
+            if (i >= 0) {
+                this.stack.splice(i, 1)
+                if (this.sp >= i) this.sp--
             }
             throw e
         }

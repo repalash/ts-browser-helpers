@@ -508,6 +508,18 @@ describe('JSUndoManager with async commands', () => {
         error.mockRestore()
     })
 
+    it('execute(): a command that executes another from inside and then throws keeps the inner step undoable', async() => {
+        const m = manager()
+        const state = {x: 0}
+        const child = {redo: () => { state.x = 1 }, undo: () => { state.x = 0 }}
+        expect(() => m.execute({redo: () => { m.execute(child); throw new Error('outer') }, undo: () => undefined})).toThrow('outer')
+        await m.settled()
+        expect(state.x).toBe(1) // the child ran, after the outer one
+        expect([m.getSize(), m.sp, m.canUndo(), m.canRedo()]).toEqual([1, 0, true, false])
+        m.undo()
+        expect(state.x).toBe(0)
+    })
+
     it('a failed command leaves pending', async() => {
         const m = manager()
         const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
