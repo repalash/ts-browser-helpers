@@ -199,8 +199,10 @@ export class JSUndoManager {
         }
         const isAsync = !!r && typeof (r as Promise<unknown>).then === 'function'
         if (gen !== this._queueGen) {
-            // the command reset the manager: it belongs to the stack that is gone, and the new queue does not count it
+            // the command reset the manager: it belongs to the stack that is gone, and the new queue does not count it.
+            // A failure is still logged, as for any command
             release()
+            if (isAsync) void (r as Promise<unknown>).then(undefined, e => { console.error('JSUndoManager: a command failed', e) })
             return
         }
         if (!isAsync) {

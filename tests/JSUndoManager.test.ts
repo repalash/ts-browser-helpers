@@ -498,6 +498,16 @@ describe('JSUndoManager with async commands', () => {
         expect(ran).toBe(true)
     })
 
+    it('a command that resets the manager and then fails is logged, not an unhandled rejection', async() => {
+        const m = manager()
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        m.execute({redo: () => { m.reset(); return Promise.reject(new Error('failed')) }, undo: () => undefined})
+        await later()
+        expect(error).toHaveBeenCalledWith('JSUndoManager: a command failed', expect.any(Error))
+        expect(m.pending).toBe(0)
+        error.mockRestore()
+    })
+
     it('a failed command leaves pending', async() => {
         const m = manager()
         const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
