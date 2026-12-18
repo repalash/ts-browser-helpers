@@ -234,3 +234,214 @@ describe('JSUndoManager hot keys', () => {
         expect(state.value).toBe(0)
     })
 })
+
+describe('JSUndoManager with async commands', () => {
+    const later = (ms = 5) => new Promise(r => setTimeout(r, ms))
+
+    it('runs them one after the other: a quick second undo waits for the first', async() => {
+        const m = manager()
+        const state = {x: 0}
+        // an ordinary edit 0 → 1, then a step that sets 2 then 3, awaiting between (a script's step, a change at the next frame)
+        m.record({redo: () => { state.x = 1 }, undo: () => { state.x = 0 }})
+        state.x = 1
+        m.record({
+            redo: async() => { state.x = 2; await later(); state.x = 3 },
+            undo: async() => { state.x = 2; await later(); state.x = 1 },
+        })
+        state.x = 3
+        m.undo()
+        m.undo() // before the first has finished
+        expect(m.sp).toBe(-1) // the pointer moves at once
+        await m.settled()
+        expect(state.x).toBe(0)
+        m.redo()
+        m.redo()
+        await m.settled()
+        expect(state.x).toBe(3)
+    })
+
+    it('a sync command still runs before undo() returns, when nothing is running', () => {
+        const m = manager()
+        let value = 1
+        m.record({redo: () => { value = 1 }, undo: () => { value = 0 }})
+        m.undo()
+        expect(value).toBe(0)
+        return expect(m.settled()).resolves.toBeUndefined()
+    })
+
+    it('a command that fails does not stop the ones after it', async() => {
+        const m = manager()
+        const log: string[] = []
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        m.record({redo: () => log.push('redo a'), undo: () => log.push('undo a')})
+        m.record({redo: () => undefined, undo: async() => { await later(); throw new Error('boom') }})
+        m.undo()
+        m.undo()
+        await m.settled()
+        expect(log).toEqual(['undo a'])
+        expect(error).toHaveBeenCalledWith('JSUndoManager: a command failed', expect.any(Error))
+        error.mockRestore()
+    })
+
+    it('execute() resolves a preset when it runs, after a running command, from the state it left', async() => {
+        const m = manager()
+        const state = {value: 0}
+        m.presets.increment = () => {
+            const to = state.value + 1 // read when the preset is resolved
+            return {redo: () => { state.value = to }, undo: () => { state.value = to - 1 }}
+        }
+        m.record({redo: () => undefined, undo: async() => { await later(); state.value += 10 }})
+        m.undo() // adds 10, later
+        m.execute({type: 'increment'})
+        await m.settled()
+        expect(state.value).toBe(11)
+        expect(() => m.execute({type: 'missing'})).toThrow('Preset command not found')
+        expect(m.getSize()).toBe(1) // the missing preset was not recorded
+    })
+
+    it('execute() waits for a running command too', async() => {
+        const m = manager()
+        const order: string[] = []
+        m.record({redo: () => undefined, undo: async() => { await later(); order.push('undo') }})
+        m.undo()
+        m.execute({redo: () => order.push('execute'), undo: () => undefined})
+        await m.settled()
+        expect(order).toEqual(['undo', 'execute'])
+    })
+
+    it('pending counts the running and the waiting commands, and tells the listeners', async() => {
+        const m = manager()
+        const counts: number[] = []
+        m.addChangeListener(e => { if (e.action === 'pending') counts.push(e.manager.pending) })
+        m.record({redo: () => undefined, undo: () => undefined}) // sync, waits after the async one
+        m.record({redo: async() => { await later() }, undo: async() => { await later() }})
+        m.undo()
+        expect(m.pending).toBe(1)
+        m.undo()
+        expect(m.pending).toBe(2)
+        await m.settled()
+        expect(m.pending).toBe(0)
+        expect(counts).toEqual([1, 2, 1, 0])
+    })
+
+    it('sync commands never change pending', () => {
+        const m = manager()
+        const actions: string[] = []
+        m.addChangeListener(e => actions.push(e.action))
+        m.execute({redo: () => undefined, undo: () => undefined})
+        m.undo()
+        m.redo()
+        expect(m.pending).toBe(0)
+        expect(actions).toEqual(['record', 'undo', 'redo'])
+    })
+
+    it('settled() is resolved when a listener sees pending go back to 0', async() => {
+        const m = manager()
+        let atZero: Promise<void> | undefined
+        m.addChangeListener(e => { if (e.action === 'pending' && m.pending === 0) atZero = m.settled() })
+        m.record({redo: async() => undefined, undo: async() => { await later() }})
+        m.undo()
+        await m.settled()
+        expect(atZero).toBeDefined()
+        let resolved = false
+        void atZero!.then(() => { resolved = true })
+        await Promise.resolve()
+        expect(resolved).toBe(true)
+    })
+
+    it('a listener told of a new pending command waits for it in settled(), and its own undo runs after it', async() => {
+        const m = manager()
+        const state = {x: 2}
+        const order: string[] = []
+        m.record({redo: () => undefined, undo: () => { order.push('undo a'); state.x = 0 }})
+        m.record({redo: () => undefined, undo: async() => { await later(); order.push('undo b'); state.x = 1 }})
+        let seen: number | undefined
+        let undone = false
+        m.addChangeListener(e => {
+            if (e.action !== 'pending' || m.pending !== 1 || undone) return
+            undone = true
+            void m.settled().then(() => { seen = state.x })
+            m.undo() // undo a: after b
+        })
+        m.undo()
+        await m.settled()
+        expect(order).toEqual(['undo b', 'undo a'])
+        expect(seen).not.toBe(2)
+    })
+
+    it('a command started from inside a running one waits for it; settled() waits for both', async() => {
+        const m = manager()
+        const order: string[] = []
+        const finish: Record<string, () => void> = {}
+        const step = (name: string, inside?: () => void) => () => {
+            order.push('start ' + name)
+            inside?.()
+            return new Promise<void>(r => { finish[name] = () => { order.push('end ' + name); r() } })
+        }
+        m.record({redo: () => undefined, undo: step('a')})
+        m.record({redo: () => undefined, undo: step('b', () => m.undo())}) // its undo undoes again, synchronously
+        m.undo()
+        expect(order).toEqual(['start b']) // a waits
+        expect(m.pending).toBe(2)
+        let settled = false
+        void m.settled().then(() => { settled = true })
+        finish.b()
+        await later()
+        expect(order).toEqual(['start b', 'end b', 'start a'])
+        expect(settled).toBe(false)
+        expect(m.pending).toBe(1)
+        finish.a()
+        await m.settled()
+        expect(m.pending).toBe(0)
+        await Promise.resolve()
+        expect(settled).toBe(true)
+    })
+
+    it('settled() called from inside a command that turns out async waits for it', async() => {
+        const m = manager()
+        let finish!: () => void
+        let fromInside: Promise<void> | undefined
+        m.record({redo: () => undefined, undo: () => {
+            fromInside = m.settled() // an app's listener, while the command starts
+            return new Promise<void>(r => { finish = r })
+        }})
+        m.undo()
+        let resolved = false
+        void fromInside!.then(() => { resolved = true })
+        await later()
+        expect(resolved).toBe(false)
+        expect(m.pending).toBe(1)
+        finish()
+        await m.settled()
+        await Promise.resolve()
+        expect(resolved).toBe(true)
+        expect(m.pending).toBe(0)
+    })
+
+    it('a sync command that undoes again from inside runs the inner one right after it', async() => {
+        const m = manager()
+        const order: string[] = []
+        m.record({redo: () => undefined, undo: () => { order.push('a') }})
+        m.record({redo: () => undefined, undo: () => { m.undo(); order.push('b') }})
+        m.undo()
+        expect(order).toEqual(['b'])
+        await m.settled()
+        expect(order).toEqual(['b', 'a'])
+        expect(m.pending).toBe(0)
+        // and the next undo with nothing running is sync again
+        m.record({redo: () => undefined, undo: () => { order.push('c') }})
+        m.undo()
+        expect(order).toEqual(['b', 'a', 'c'])
+    })
+
+    it('a failed command leaves pending', async() => {
+        const m = manager()
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        m.record({redo: () => undefined, undo: async() => { await later(); throw new Error('boom') }})
+        m.undo()
+        expect(m.pending).toBe(1)
+        await m.settled()
+        expect(m.pending).toBe(0)
+        error.mockRestore()
+    })
+})

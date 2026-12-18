@@ -73,8 +73,11 @@ function isMacPlatform() {
  * @category Undo
  */
 export interface JSUndoManagerChangeEvent {
-    /** What happened to the stack. */
-    action: 'record' | 'undo' | 'redo' | 'replace' | 'reset' | 'limit' | 'enabled'
+    /**
+     * What happened to the stack. `'pending'`: the count of commands still running or waiting
+     * ({@link JSUndoManager.pending}) changed; only async commands change it.
+     */
+    action: 'record' | 'undo' | 'redo' | 'replace' | 'reset' | 'limit' | 'enabled' | 'pending'
     manager: JSUndoManager
     /** The command recorded, undone, redone or put in by `replaceLast`, when there is one. */
     command?: JSUndoManagerCommand
@@ -127,6 +130,96 @@ export class JSUndoManager {
     presets: Record<string, (c: JSUndoManagerCommand2)=>JSUndoManagerCommand1> = {}
 
     private _changeListeners = new Set<(e: JSUndoManagerChangeEvent) => void>()
+
+    // the command that undo, redo or execute started and that has not finished: an async one (it returned a promise)
+    private _pending?: Promise<void>
+
+    /**
+     * Resolves when the commands that {@link undo}, {@link redo} and {@link execute} started have finished. A command
+     * may be async (its `undo` or `redo` returns a promise, like a change that waits for the next frame): the next one
+     * starts after it, in order, and a caller that needs the result waits here. Resolves at once when none is running.
+     *
+     * A command returns a promise only when its work finishes later: a promise, even one already resolved, makes the
+     * next command wait for it, at least until the microtask queue runs. A command that is done when it returns
+     * returns nothing, and a second undo in the same tick then runs at once, as before.
+     */
+    settled(): Promise<void> {
+        return this._pending ?? Promise.resolve()
+    }
+
+    private _pendingCount = 0
+
+    /**
+     * How many commands that {@link undo}, {@link redo} and {@link execute} started have not finished: the async one
+     * running and the ones waiting after it. A command that is done when it returns never counts, so this stays 0 for
+     * sync commands. The change listeners get the `'pending'` action each time it changes: a UI shows that the app is
+     * still busy (like "Undoing…") while it is above 0, and {@link settled} resolves when it is back to 0.
+     */
+    get pending(): number {
+        return this._pendingCount
+    }
+
+    // the listeners are told after the command is in the queue: settled() then waits for it, and an undo they start
+    // runs after it
+    private _addPending(n: number) {
+        this._pendingCount += n
+        this._changed('pending')
+    }
+
+    /**
+     * Runs a command's undo or redo: at once when no command is running (a sync command takes effect before undo()
+     * returns, as always), else after the running one, so async commands never overlap (two quick undos of async
+     * steps run one after the other, each from the value the one before left)
+     */
+    private _run(fn: () => unknown) {
+        if (this._pending) {
+            // waiting after the running one: it counts from now, even if it turns out to be sync
+            this._track(this._pending.then(fn))
+            this._addPending(1)
+            return
+        }
+        // the queue is held while the command runs: a command started from inside it (an app's listener that undoes
+        // again) waits until this one has finished, instead of running beside it
+        let release!: () => void
+        const reserved = new Promise<void>(r => { release = r })
+        this._pending = reserved
+        let r: unknown
+        try {
+            r = fn()
+        } catch (e) {
+            if (this._pending === reserved) this._pending = undefined
+            release()
+            throw e
+        }
+        const isAsync = !!r && typeof (r as Promise<unknown>).then === 'function'
+        if (!isAsync) {
+            // with none started inside, the queue is empty again when a sync command returns, as before
+            if (this._pending === reserved) this._pending = undefined
+            release()
+            return
+        }
+        // `reserved` stays the queue (and what settled() gave out while the command started) until it is done; the
+        // commands started inside wait for it
+        this._addPending(1)
+        void (r as Promise<unknown>)
+            .then(undefined, e => { console.error('JSUndoManager: a command failed', e) })
+            .then(() => {
+                if (this._pending === reserved) this._pending = undefined
+                this._addPending(-1)
+                release()
+            })
+    }
+
+    private _track(p: Promise<unknown>) {
+        // a command that fails does not stop the ones after it
+        const done: Promise<void> = p.then(() => undefined, e => { console.error('JSUndoManager: a command failed', e) })
+        this._pending = done
+        // before the next command starts (it is chained on `done` later): settled() is resolved when pending is 0
+        void done.then(() => {
+            if (this._pending === done) this._pending = undefined
+            this._addPending(-1)
+        })
+    }
 
     /**
      * Be told whenever the stack changes: a step recorded, undone, redone or replaced, the stack reset,
@@ -301,7 +394,10 @@ export class JSUndoManager {
     execute(command: JSUndoManagerCommand) {
         if(!this.enabled) return
 
-        const command1 = this._rc(command);
+        // a preset that does not exist throws here, before anything is recorded; the preset itself is resolved when
+        // the command runs (after a command still running), so it sees the state the commands before it left
+        const type = (command as JSUndoManagerCommand2).type
+        if (type && typeof this.presets[type] !== 'function') this._rc(command)
 
         // Record the command itself. This used to be `this.record.apply(this, command1)`, which passed the
         // command object as the argument list, so `record` received `undefined` and pushed it onto the stack.
@@ -309,7 +405,10 @@ export class JSUndoManager {
         this._record(command, false);
 
         this.log("Executing function...");
-        command1.redo.apply(command1);
+        this._run(() => {
+            const command1 = this._rc(command)
+            return command1.redo.apply(command1)
+        });
         this._changed('record', command);
 
         return this;
@@ -368,7 +467,8 @@ export class JSUndoManager {
     }
 
     /**
-     * Undo previous command if possible
+     * Undo previous command if possible. The stack pointer moves at once; the command runs at once, or after a command
+     * still running (an async one), and {@link settled} resolves when it has finished.
      * @returns {JSUndoManager}
      */
     undo() {
@@ -381,7 +481,8 @@ export class JSUndoManager {
 
         this.sp--;
 
-        this._rc(command).undo();
+        // the preset is resolved when the command runs: after the one running now, for an async one
+        this._run(() => this._rc(command).undo());
         this._changed('undo', command);
 
         return this;
@@ -403,7 +504,7 @@ export class JSUndoManager {
     }
 
     /**
-     * Redo the command which was previously undone
+     * Redo the command which was previously undone. As {@link undo}: it runs after a command still running.
      * @returns {JSUndoManager}
      */
     redo() {
@@ -416,7 +517,7 @@ export class JSUndoManager {
 
         this.sp++;
 
-        this._rc(command).redo();
+        this._run(() => this._rc(command).redo());
         this._changed('redo', command);
 
         return this;
