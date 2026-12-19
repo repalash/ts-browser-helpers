@@ -520,6 +520,28 @@ describe('JSUndoManager with async commands', () => {
         expect(state.x).toBe(0)
     })
 
+    it('execute(): a rolled back step that the listeners saw is removed with a \'remove\' event', () => {
+        const m = manager()
+        const seen: [string, number][] = []
+        m.addChangeListener(e => seen.push([e.action, m.getSize()]))
+        const child = {redo: () => undefined, undo: () => undefined}
+        const outer = {redo: () => { m.record(child); throw new Error('outer') }, undo: () => undefined}
+        expect(() => m.execute(outer)).toThrow('outer')
+        expect(seen).toEqual([['record', 2], ['remove', 1]])
+        expect(m.stack).toEqual([child])
+    })
+
+    it('reset() resolves a settled() taken before it, while a command never finishes', async() => {
+        const m = manager()
+        m.record({redo: () => undefined, undo: () => new Promise<void>(() => undefined)}) // never settles
+        m.undo()
+        let done = false
+        void m.settled().then(() => { done = true })
+        m.reset()
+        await later()
+        expect(done).toBe(true)
+    })
+
     it('a failed command leaves pending', async() => {
         const m = manager()
         const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
