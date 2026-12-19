@@ -1,25 +1,17 @@
 # Changelog
 
-## 0.25.1
-
-### Fixes
-
-- **Undo:** `execute()` keeps no step when the command throws at once (its preset on bad input, or its `redo`). Since 0.25.0 the step stayed on the stack, with no `record` event, and undoing it threw again.
-- **Undo:** `reset()` clears the queue of async commands. A command whose promise never settled held it for good, so every later undo, redo and execute waited behind it. After a reset what was still waiting does not run (it belonged to the old stack), `pending` is 0 and `settled()` resolves.
-- **Undo:** the change listeners get the `'pending'` action since 0.25.0. A listener that treats every event as a change of the stack (a dirty flag, an autosave) skips it.
-
 ## 0.25.0
 
 ### Features
 
 - **Undo:** `JSUndoManager.settled()` resolves when the commands that `undo`, `redo` and `execute` started have finished.
-- **Undo:** `JSUndoManager.pending` counts those commands that have not finished: the async one running and the ones waiting after it. The change listeners get the new `'pending'` action each time it changes, so an app can show "Undoing…" while a slow step runs. Sync commands never change it.
+- **Undo:** `JSUndoManager.pending` counts those commands that have not finished: the async one running and the ones waiting after it. The change listeners get the new `'pending'` action each time it changes, so an app can show "Undoing…" while a slow step runs. Sync commands never change it. A listener that treats every event as a change of the stack (a dirty flag, an autosave) skips `'pending'`.
 - **Undo:** the type of the change events, `JSUndoManagerChangeEvent`, is exported.
 - **Dialogs:** `toast()` returns the toast (`IDialogToast`), whose `close()` removes it before its time, like an "Undoing…" toast once the undo is done. `IDialogWrapper.toast` may still return nothing (the browser's wrapper shows no toast), so a caller writes `toast(...)?.close()`.
 
 ### Fixes
 
-- **Undo:** `JSUndoManager` runs async commands (an `undo` or `redo` that returns a promise) one after the other. Before, `undo()` and `redo()` dropped the promise, so a quick second undo started while the first was still running: an async step that set a value in two stages, then an ordinary step of the same value undone right after, could leave the value at the middle stage. A command now runs at once when none is running (a sync command still takes effect before `undo()` returns), else after the running one; a command that fails is logged and does not stop the ones after it. A command started from inside a running one (an app's listener that undoes again) runs after it, not inside it. The stack pointer and the change events still move at once. A command returns a promise only when its work finishes later: a returned promise, even a resolved one, makes the next command wait at least a microtask.
+- **Undo:** `JSUndoManager` runs async commands (an `undo` or `redo` that returns a promise) one after the other. Before, `undo()` and `redo()` dropped the promise, so a quick second undo started while the first was still running: an async step that set a value in two stages, then an ordinary step of the same value undone right after, could leave the value at the middle stage. A command now runs at once when none is running (a sync command still takes effect before `undo()` returns), else after the running one; a command that fails is logged and does not stop the ones after it. A command started from inside a running one (an app's listener that undoes again) runs after it, not inside it. The stack pointer and the change events still move at once. `reset()` clears the queue: what was still waiting does not run, `pending` is 0 and `settled()` resolves, so a command whose promise never settles no longer blocks the ones after it. `execute()` adds no step when the command throws at once (its preset on bad input, or its `redo`). A command returns a promise only when its work finishes later: a returned promise, even a resolved one, makes the next command wait at least a microtask.
 
 - `setUrlQueryParam` keeps the hash of the page (`#section`) when it replaces the URL with `history.replaceState`. Before, it dropped it; with `reload` it was already kept.
 
