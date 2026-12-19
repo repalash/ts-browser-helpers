@@ -531,6 +531,13 @@ describe('JSUndoManager with async commands', () => {
         expect(m.stack).toEqual([child])
     })
 
+    it('execute(): a command that resets the manager and then throws leaves the new history alone', () => {
+        const m = manager()
+        const cmd = {redo: () => { m.reset(); m.record(cmd); throw new Error('failed') }, undo: () => undefined}
+        expect(() => m.execute(cmd)).toThrow('failed')
+        expect([m.getSize(), m.sp]).toEqual([1, 0])
+    })
+
     it('reset() resolves a settled() taken before it, while a command never finishes', async() => {
         const m = manager()
         m.record({redo: () => undefined, undo: () => new Promise<void>(() => undefined)}) // never settles

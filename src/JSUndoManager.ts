@@ -272,6 +272,8 @@ export class JSUndoManager {
 
     // counts the change events, so execute() knows if the listeners saw a step it takes off again
     private _changeCount = 0
+    // counts the resets, so execute() leaves the new stack alone when its command reset the manager
+    private _resetCount = 0
 
     private _changed(action: JSUndoManagerChangeEvent['action'], command?: JSUndoManagerCommand): void {
         this._changeCount++
@@ -443,12 +445,15 @@ export class JSUndoManager {
         this.log("Executing function...");
         const at = this.sp
         const changes = this._changeCount
+        const resets = this._resetCount
         try {
             this._run(() => {
                 const command1 = this._rc(command)
                 return command1.redo.apply(command1)
             });
         } catch (e) {
+            // the command reset the manager: the step went with the old stack, and what is there now is not its to remove
+            if (this._resetCount !== resets) throw e
             // it threw at once (its preset, or its redo): the step is not kept, as nothing was done. Steps recorded
             // after it (a command it executed from inside) stay, and so does where the pointer is among them
             const i = this.stack[at] === command ? at : this.stack.lastIndexOf(command)
@@ -616,6 +621,7 @@ export class JSUndoManager {
      */
     reset() {
         this.log("reset");
+        this._resetCount++
         this.stack = [];
         this.sp = -1;
         // a command that never finishes would hold the queue for good: the queue starts again, and what it still had
