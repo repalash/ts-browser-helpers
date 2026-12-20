@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.25.1
+
+### Fixes
+
+- **Encryption:** `aesGcmEncrypt` of a `Uint8Array` failed from 128 MiB (`RangeError: Invalid array length`): it copied the ciphertext into a JS array and spread it into the result. It now copies prefix, iv and ciphertext into one `Uint8Array`, which also uses a fraction of the memory and time (200 MiB in under a second). The output is unchanged: prefix, 12-byte iv, ciphertext. The string form is unchanged too.
+
 ## 0.25.0
 
 ### Features
