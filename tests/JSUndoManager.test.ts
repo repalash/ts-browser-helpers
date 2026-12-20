@@ -571,13 +571,13 @@ describe('JSUndoManager with async commands', () => {
         expect([m.getSize(), m.pending]).toEqual([0, 0])
     })
 
-    it('execute(): a command that undoes itself and then throws: the undo queued for it does not run', async() => {
+    it('execute(): a command that undoes itself and then throws: the undo it asked for still runs', async() => {
         const m = manager()
         let undone = 0
         const c = {redo: () => { m.undo(); throw new Error('e') }, undo: () => { undone++ }}
         expect(() => m.execute(c)).toThrow('e')
         await m.settled()
-        expect([m.getSize(), undone]).toEqual([0, 0])
+        expect([m.getSize(), undone]).toEqual([0, 1])
     })
 
     it('execute(): a command removed after a failure and executed again undoes normally', async() => {

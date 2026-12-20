@@ -271,18 +271,6 @@ export class JSUndoManager {
         this._changeListeners.delete(listener)
     }
 
-    // the commands execute() is running now (sync part), each with the undos and redos of it started meanwhile: when
-    // its command throws and execute() takes the step back, those are cancelled. Only those: the same command object
-    // can be in the history more than once
-    private _executing: {command: JSUndoManagerCommand, ops: {cancelled: boolean}[]}[] = []
-
-    // an undo or redo of a command: cancellable by an execute() of the same command that is running now
-    private _op(command: JSUndoManagerCommand) {
-        const op = {cancelled: false}
-        for (const run of this._executing) if (run.command === command) run.ops.push(op)
-        return op
-    }
-
     // counts the change events, so execute() knows if the listeners saw a step it takes off again
     private _changeCount = 0
     // counts the resets, so execute() leaves the new stack alone when its command reset the manager
@@ -441,7 +429,8 @@ export class JSUndoManager {
      *
      * A command that throws at once (its preset, or its `redo`) is not recorded, and the error is rethrown. One that
      * waits behind an async command runs later: when it throws then, the error is only logged and its step stays on
-     * the stack, so undoing it runs its `undo` for a `redo` that did not finish.
+     * the stack, so undoing it runs its `undo` for a `redo` that did not finish. An undo or redo the command starts from
+     * inside before it throws (like an `undo()` to clean up) runs after it, as asked, even though its step is taken back.
      * @param {Object|Function} command - either an object with "redo" and "undo" functions
      * @param {Function} [undo] - "undo" function, used if the first argument is also a function
      * @returns {JSUndoManager}
@@ -466,8 +455,6 @@ export class JSUndoManager {
         const at = this.sp
         const changes = this._changeCount
         const resets = this._resetCount
-        const run = {command, ops: [] as {cancelled: boolean}[]}
-        this._executing.push(run)
         try {
             this._run(() => {
                 const command1 = this._rc(command)
@@ -486,16 +473,12 @@ export class JSUndoManager {
             }
             const i = this.stack[at] === command ? at : this.stack.lastIndexOf(command)
             if (i >= 0) {
-                // an undo or redo of it queued while it ran (it undid itself from inside) does not run
-                for (const op of run.ops) op.cancelled = true
                 this.stack.splice(i, 1)
                 if (this.sp >= i) this.sp--
                 // the listeners saw the stack with it (a step recorded from inside): tell them it is gone
                 this._changed('remove', command)
             }
             throw e
-        } finally {
-            this._executing.splice(this._executing.lastIndexOf(run), 1)
         }
         // the command reset the manager: its step went with the old stack
         if (this._resetCount === resets) this._changed('record', command);
@@ -572,9 +555,7 @@ export class JSUndoManager {
         this.sp--;
 
         // the preset is resolved when the command runs: after the one running now, for an async one
-        // skipped when execute() took the command back while this waited (it failed after undoing itself from inside)
-        const op = this._op(command)
-        this._run(() => op.cancelled ? undefined : this._rc(command).undo());
+        this._run(() => this._rc(command).undo());
         this._changed('undo', command);
 
         return this;
@@ -609,8 +590,7 @@ export class JSUndoManager {
 
         this.sp++;
 
-        const op = this._op(command)
-        this._run(() => op.cancelled ? undefined : this._rc(command).redo());
+        this._run(() => this._rc(command).redo());
         this._changed('redo', command);
 
         return this;
