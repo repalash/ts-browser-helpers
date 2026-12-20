@@ -538,6 +538,39 @@ describe('JSUndoManager with async commands', () => {
         expect([m.getSize(), m.sp]).toEqual([1, 0])
     })
 
+    it('execute(): a command that throws at once keeps the redo history', () => {
+        const m = manager()
+        const a = {redo: () => undefined, undo: () => undefined}
+        const b = {redo: () => undefined, undo: () => undefined}
+        m.execute(a)
+        m.execute(b)
+        m.undo()
+        expect(() => m.execute({redo: () => { throw new Error('no') }, undo: () => undefined})).toThrow('no')
+        expect(m.stack).toEqual([a, b])
+        expect([m.sp, m.canRedo()]).toEqual([0, true])
+    })
+
+    it('execute(): a command that throws at once at the limit keeps the oldest step', () => {
+        const m = manager()
+        m.setLimit(2)
+        const a = {redo: () => undefined, undo: () => undefined}
+        const b = {redo: () => undefined, undo: () => undefined}
+        m.execute(a)
+        m.execute(b)
+        expect(() => m.execute({redo: () => { throw new Error('no') }, undo: () => undefined})).toThrow('no')
+        expect(m.stack).toEqual([a, b])
+        expect(m.sp).toBe(1)
+    })
+
+    it('execute(): a sync command that resets the manager sends no pending and no record', () => {
+        const m = manager()
+        const actions: string[] = []
+        m.addChangeListener(e => actions.push(e.action))
+        m.execute({redo: () => { m.reset() }, undo: () => undefined})
+        expect(actions).toEqual(['reset'])
+        expect([m.getSize(), m.pending]).toEqual([0, 0])
+    })
+
     it('reset() resolves a settled() taken before it, while a command never finishes', async() => {
         const m = manager()
         m.record({redo: () => undefined, undo: () => new Promise<void>(() => undefined)}) // never settles
