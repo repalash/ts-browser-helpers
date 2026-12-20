@@ -31,12 +31,20 @@ export async function aesGcmEncrypt<T extends string|Uint8Array>(content: T, pas
     const ctBuffer = await crypto.subtle.encrypt(alg, key, ptUint8) // encrypt plaintext using key
 
     const ctUint = new Uint8Array(ctBuffer)
-    const ctArray = Array.from(ctUint) // ciphertext as byte array
-    const ctStr = ctArray.map(byte => String.fromCharCode(byte)).join('') // ciphertext as string
 
-    const prefixStr = prefix ? typeof prefix === 'string' ? prefix : new TextDecoder().decode(prefix) : ''
-    const prefixArray = prefix ? typeof prefix === 'string' ? new TextEncoder().encode(prefix) : Array.from(prefix) : []
-    return typeof content === 'string' ? (prefixStr + ivStr + ctStr) as T : new Uint8Array([...prefixArray, ...iv, ...ctArray]) as T
+    if (typeof content === 'string') {
+        const ctStr = Array.from(ctUint).map(byte => String.fromCharCode(byte)).join('') // ciphertext as string
+        const prefixStr = prefix ? typeof prefix === 'string' ? prefix : new TextDecoder().decode(prefix) : ''
+        return (prefixStr + ivStr + ctStr) as T
+    }
+
+    // prefix, iv and ciphertext copied into one buffer: a JS array of the bytes fails at 2^27 elements (128 MiB)
+    const prefixBytes = prefix ? typeof prefix === 'string' ? new TextEncoder().encode(prefix) : prefix : new Uint8Array(0)
+    const result = new Uint8Array(prefixBytes.length + iv.length + ctUint.length)
+    result.set(prefixBytes, 0)
+    result.set(iv, prefixBytes.length)
+    result.set(ctUint, prefixBytes.length + iv.length)
+    return result as T
 }
 
 
