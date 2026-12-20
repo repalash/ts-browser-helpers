@@ -271,9 +271,17 @@ export class JSUndoManager {
         this._changeListeners.delete(listener)
     }
 
-    // the commands execute() took back after they failed: an undo or redo of one that was queued does not run. A command
-    // recorded again leaves it
-    private _removed = new WeakSet<JSUndoManagerCommand>()
+    // the commands execute() is running now (sync part), each with the undos and redos of it started meanwhile: when
+    // its command throws and execute() takes the step back, those are cancelled. Only those: the same command object
+    // can be in the history more than once
+    private _executing: {command: JSUndoManagerCommand, ops: {cancelled: boolean}[]}[] = []
+
+    // an undo or redo of a command: cancellable by an execute() of the same command that is running now
+    private _op(command: JSUndoManagerCommand) {
+        const op = {cancelled: false}
+        for (const run of this._executing) if (run.command === command) run.ops.push(op)
+        return op
+    }
 
     // counts the change events, so execute() knows if the listeners saw a step it takes off again
     private _changeCount = 0
@@ -458,6 +466,8 @@ export class JSUndoManager {
         const at = this.sp
         const changes = this._changeCount
         const resets = this._resetCount
+        const run = {command, ops: [] as {cancelled: boolean}[]}
+        this._executing.push(run)
         try {
             this._run(() => {
                 const command1 = this._rc(command)
@@ -477,13 +487,15 @@ export class JSUndoManager {
             const i = this.stack[at] === command ? at : this.stack.lastIndexOf(command)
             if (i >= 0) {
                 // an undo or redo of it queued while it ran (it undid itself from inside) does not run
-                this._removed.add(command)
+                for (const op of run.ops) op.cancelled = true
                 this.stack.splice(i, 1)
                 if (this.sp >= i) this.sp--
                 // the listeners saw the stack with it (a step recorded from inside): tell them it is gone
                 this._changed('remove', command)
             }
             throw e
+        } finally {
+            this._executing.splice(this._executing.lastIndexOf(run), 1)
         }
         // the command reset the manager: its step went with the old stack
         if (this._resetCount === resets) this._changed('record', command);
@@ -506,7 +518,6 @@ export class JSUndoManager {
 
     _record(command: JSUndoManagerCommand, notify = true) {
         if(!this.enabled) return
-        this._removed.delete(command)
         // if (this.transaction.isInProgress())
         //     return this.transaction._record(command);
 
@@ -562,7 +573,8 @@ export class JSUndoManager {
 
         // the preset is resolved when the command runs: after the one running now, for an async one
         // skipped when execute() took the command back while this waited (it failed after undoing itself from inside)
-        this._run(() => this._removed.has(command) ? undefined : this._rc(command).undo());
+        const op = this._op(command)
+        this._run(() => op.cancelled ? undefined : this._rc(command).undo());
         this._changed('undo', command);
 
         return this;
@@ -597,7 +609,8 @@ export class JSUndoManager {
 
         this.sp++;
 
-        this._run(() => this._removed.has(command) ? undefined : this._rc(command).redo());
+        const op = this._op(command)
+        this._run(() => op.cancelled ? undefined : this._rc(command).redo());
         this._changed('redo', command);
 
         return this;

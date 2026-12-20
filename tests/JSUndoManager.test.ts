@@ -593,6 +593,20 @@ describe('JSUndoManager with async commands', () => {
         expect(undone).toBe(1)
     })
 
+    it('execute(): a failed run of a command does not stop the undo of its earlier run', async() => {
+        const m = manager()
+        let fail = false
+        let undone = 0
+        const c = {redo: () => { if (fail) { m.record({redo: () => undefined, undo: () => undefined}); throw new Error('e') } }, undo: () => { undone++ }}
+        m.execute(c)
+        fail = true
+        expect(() => m.execute(c)).toThrow('e')
+        m.undo() // the child
+        m.undo() // the first, successful run of c
+        await m.settled()
+        expect(undone).toBe(1)
+    })
+
     it('reset() resolves a settled() taken before it, while a command never finishes', async() => {
         const m = manager()
         m.record({redo: () => undefined, undo: () => new Promise<void>(() => undefined)}) // never settles
