@@ -424,7 +424,11 @@ export class JSUndoManager {
     }
 
     /**
-     * Execute function and record it with its opposite "undo" function
+     * Execute function and record it with its opposite "undo" function.
+     *
+     * A command that throws at once (its preset, or its `redo`) is not recorded, and the error is rethrown. One that
+     * waits behind an async command runs later: when it throws then, the error is only logged and its step stays on
+     * the stack, so undoing it runs its `undo` for a `redo` that did not finish.
      * @param {Object|Function} command - either an object with "redo" and "undo" functions
      * @param {Function} [undo] - "undo" function, used if the first argument is also a function
      * @returns {JSUndoManager}
@@ -440,6 +444,9 @@ export class JSUndoManager {
         // Record the command itself. This used to be `this.record.apply(this, command1)`, which passed the
         // command object as the argument list, so `record` received `undefined` and pushed it onto the stack.
         // The listeners are told after the command ran, as for undo and redo.
+        // Recording drops the redo history and, at the limit, the oldest step: kept, to be put back if the command throws
+        const stack = this.stack.slice()
+        const sp = this.sp
         this._record(command, false);
 
         this.log("Executing function...");
@@ -456,16 +463,23 @@ export class JSUndoManager {
             if (this._resetCount !== resets) throw e
             // it threw at once (its preset, or its redo): the step is not kept, as nothing was done. Steps recorded
             // after it (a command it executed from inside) stay, and so does where the pointer is among them
+            if (this._changeCount === changes) {
+                // the listeners saw nothing while it ran: the stack is put back as it was, its redo history too
+                this.stack = stack
+                this.sp = sp
+                throw e
+            }
             const i = this.stack[at] === command ? at : this.stack.lastIndexOf(command)
             if (i >= 0) {
                 this.stack.splice(i, 1)
                 if (this.sp >= i) this.sp--
                 // the listeners saw the stack with it (a step recorded from inside): tell them it is gone
-                if (this._changeCount !== changes) this._changed('remove', command)
+                this._changed('remove', command)
             }
             throw e
         }
-        this._changed('record', command);
+        // the command reset the manager: its step went with the old stack
+        if (this._resetCount === resets) this._changed('record', command);
 
         return this;
     }
@@ -630,8 +644,11 @@ export class JSUndoManager {
             this._queueGen++
             this._resetSignal?.resolve()
             this._idle()
-            this._pendingCount = 0
-            this._changed('pending')
+            // a sync command holds the queue while it runs, but never counts: pending changes only if it was above 0
+            if (this._pendingCount) {
+                this._pendingCount = 0
+                this._changed('pending')
+            }
         }
         this._changed('reset');
         return this;
