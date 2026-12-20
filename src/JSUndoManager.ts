@@ -75,11 +75,13 @@ function isMacPlatform() {
 export interface JSUndoManagerChangeEvent {
     /**
      * What happened to the stack. `'pending'`: the count of commands still running or waiting
-     * ({@link JSUndoManager.pending}) changed; only async commands change it.
+     * ({@link JSUndoManager.pending}) changed; only async commands change it. `'remove'`: a step that `execute` recorded
+     * was taken off again because its command threw, after the listeners had seen it (the command recorded or executed
+     * another step from inside before it threw).
      */
-    action: 'record' | 'undo' | 'redo' | 'replace' | 'reset' | 'limit' | 'enabled' | 'pending'
+    action: 'record' | 'undo' | 'redo' | 'replace' | 'reset' | 'limit' | 'enabled' | 'pending' | 'remove'
     manager: JSUndoManager
-    /** The command recorded, undone, redone or put in by `replaceLast`, when there is one. */
+    /** The command recorded, undone, redone, put in by `replaceLast` or removed, when there is one. */
     command?: JSUndoManagerCommand
 }
 
@@ -144,7 +146,21 @@ export class JSUndoManager {
      * returns nothing, and a second undo in the same tick then runs at once, as before.
      */
     settled(): Promise<void> {
-        return this._pending ?? Promise.resolve()
+        if (!this._pending) return Promise.resolve()
+        // reset() resolves it too: a command that never finishes does not hold a caller that waited before the reset
+        if (!this._resetSignal) {
+            let resolve!: () => void
+            this._resetSignal = {promise: new Promise<void>(r => { resolve = r }), resolve}
+        }
+        return Promise.race([this._pending, this._resetSignal.promise])
+    }
+
+    private _resetSignal?: {promise: Promise<void>, resolve: () => void}
+
+    // the queue is empty: nothing is running or waiting
+    private _idle() {
+        this._pending = undefined
+        this._resetSignal = undefined
     }
 
     private _pendingCount = 0
@@ -161,6 +177,10 @@ export class JSUndoManager {
 
     // the listeners are told after the command is in the queue: settled() then waits for it, and an undo they start
     // runs after it
+    // the queue's generation: reset() starts a new one, and what the old one still has running or waiting no longer
+    // counts, holds the queue or runs
+    private _queueGen = 0
+
     private _addPending(n: number) {
         this._pendingCount += n
         this._changed('pending')
@@ -172,9 +192,11 @@ export class JSUndoManager {
      * steps run one after the other, each from the value the one before left)
      */
     private _run(fn: () => unknown) {
+        const gen = this._queueGen
         if (this._pending) {
-            // waiting after the running one: it counts from now, even if it turns out to be sync
-            this._track(this._pending.then(fn))
+            // waiting after the running one: it counts from now, even if it turns out to be sync. After a reset it does
+            // not run: it belongs to the stack that is gone
+            this._track(this._pending.then(() => gen === this._queueGen ? fn() : undefined))
             this._addPending(1)
             return
         }
@@ -187,14 +209,21 @@ export class JSUndoManager {
         try {
             r = fn()
         } catch (e) {
-            if (this._pending === reserved) this._pending = undefined
+            if (this._pending === reserved) this._idle()
             release()
             throw e
         }
         const isAsync = !!r && typeof (r as Promise<unknown>).then === 'function'
+        if (gen !== this._queueGen) {
+            // the command reset the manager: it belongs to the stack that is gone, and the new queue does not count it.
+            // A failure is still logged, as for any command
+            release()
+            if (isAsync) void (r as Promise<unknown>).then(undefined, e => { console.error('JSUndoManager: a command failed', e) })
+            return
+        }
         if (!isAsync) {
             // with none started inside, the queue is empty again when a sync command returns, as before
-            if (this._pending === reserved) this._pending = undefined
+            if (this._pending === reserved) this._idle()
             release()
             return
         }
@@ -204,9 +233,10 @@ export class JSUndoManager {
         void (r as Promise<unknown>)
             .then(undefined, e => { console.error('JSUndoManager: a command failed', e) })
             .then(() => {
-                if (this._pending === reserved) this._pending = undefined
-                this._addPending(-1)
                 release()
+                if (gen !== this._queueGen) return
+                if (this._pending === reserved) this._idle()
+                this._addPending(-1)
             })
     }
 
@@ -215,8 +245,10 @@ export class JSUndoManager {
         const done: Promise<void> = p.then(() => undefined, e => { console.error('JSUndoManager: a command failed', e) })
         this._pending = done
         // before the next command starts (it is chained on `done` later): settled() is resolved when pending is 0
+        const gen = this._queueGen
         void done.then(() => {
-            if (this._pending === done) this._pending = undefined
+            if (gen !== this._queueGen) return
+            if (this._pending === done) this._idle()
             this._addPending(-1)
         })
     }
@@ -238,7 +270,13 @@ export class JSUndoManager {
         this._changeListeners.delete(listener)
     }
 
+    // counts the change events, so execute() knows if the listeners saw a step it takes off again
+    private _changeCount = 0
+    // counts the resets, so execute() leaves the new stack alone when its command reset the manager
+    private _resetCount = 0
+
     private _changed(action: JSUndoManagerChangeEvent['action'], command?: JSUndoManagerCommand): void {
+        this._changeCount++
         // none yet during construction; none at all: no event object and no copy of the set (a slider drag replaces often)
         if (!this._changeListeners?.size) return
         for (const listener of [...this._changeListeners]) {
@@ -405,10 +443,28 @@ export class JSUndoManager {
         this._record(command, false);
 
         this.log("Executing function...");
-        this._run(() => {
-            const command1 = this._rc(command)
-            return command1.redo.apply(command1)
-        });
+        const at = this.sp
+        const changes = this._changeCount
+        const resets = this._resetCount
+        try {
+            this._run(() => {
+                const command1 = this._rc(command)
+                return command1.redo.apply(command1)
+            });
+        } catch (e) {
+            // the command reset the manager: the step went with the old stack, and what is there now is not its to remove
+            if (this._resetCount !== resets) throw e
+            // it threw at once (its preset, or its redo): the step is not kept, as nothing was done. Steps recorded
+            // after it (a command it executed from inside) stay, and so does where the pointer is among them
+            const i = this.stack[at] === command ? at : this.stack.lastIndexOf(command)
+            if (i >= 0) {
+                this.stack.splice(i, 1)
+                if (this.sp >= i) this.sp--
+                // the listeners saw the stack with it (a step recorded from inside): tell them it is gone
+                if (this._changeCount !== changes) this._changed('remove', command)
+            }
+            throw e
+        }
         this._changed('record', command);
 
         return this;
@@ -468,7 +524,8 @@ export class JSUndoManager {
 
     /**
      * Undo previous command if possible. The stack pointer moves at once; the command runs at once, or after a command
-     * still running (an async one), and {@link settled} resolves when it has finished.
+     * still running (an async one), and {@link settled} resolves when it has finished. A command that throws: when it
+     * runs at once, undo() throws; when it waits after an async one, the error is logged (console.error).
      * @returns {JSUndoManager}
      */
     undo() {
@@ -564,8 +621,18 @@ export class JSUndoManager {
      */
     reset() {
         this.log("reset");
+        this._resetCount++
         this.stack = [];
         this.sp = -1;
+        // a command that never finishes would hold the queue for good: the queue starts again, and what it still had
+        // waiting does not run (settled() resolves at once, pending is 0)
+        if (this._pending || this._pendingCount) {
+            this._queueGen++
+            this._resetSignal?.resolve()
+            this._idle()
+            this._pendingCount = 0
+            this._changed('pending')
+        }
         this._changed('reset');
         return this;
     }
