@@ -168,7 +168,8 @@ export class JSUndoManager {
     /**
      * How many commands that {@link undo}, {@link redo} and {@link execute} started have not finished: the async one
      * running and the ones waiting after it. A command that is done when it returns never counts, so this stays 0 for
-     * sync commands. The change listeners get the `'pending'` action each time it changes: a UI shows that the app is
+     * sync commands started from outside a command; one started from inside a running command waits after it, and
+     * counts until it has run. The change listeners get the `'pending'` action each time it changes: a UI shows that the app is
      * still busy (like "Undoing…") while it is above 0, and {@link settled} resolves when it is back to 0.
      */
     get pending(): number {
@@ -428,7 +429,8 @@ export class JSUndoManager {
      *
      * A command that throws at once (its preset, or its `redo`) is not recorded, and the error is rethrown. One that
      * waits behind an async command runs later: when it throws then, the error is only logged and its step stays on
-     * the stack, so undoing it runs its `undo` for a `redo` that did not finish.
+     * the stack, so undoing it runs its `undo` for a `redo` that did not finish. An undo or redo the command starts from
+     * inside before it throws (like an `undo()` to clean up) runs after it, as asked, even though its step is taken back.
      * @param {Object|Function} command - either an object with "redo" and "undo" functions
      * @param {Function} [undo] - "undo" function, used if the first argument is also a function
      * @returns {JSUndoManager}

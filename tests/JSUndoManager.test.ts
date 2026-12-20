@@ -571,6 +571,42 @@ describe('JSUndoManager with async commands', () => {
         expect([m.getSize(), m.pending]).toEqual([0, 0])
     })
 
+    it('execute(): a command that undoes itself and then throws: the undo it asked for still runs', async() => {
+        const m = manager()
+        let undone = 0
+        const c = {redo: () => { m.undo(); throw new Error('e') }, undo: () => { undone++ }}
+        expect(() => m.execute(c)).toThrow('e')
+        await m.settled()
+        expect([m.getSize(), undone]).toEqual([0, 1])
+    })
+
+    it('execute(): a command removed after a failure and executed again undoes normally', async() => {
+        const m = manager()
+        let fail = true
+        let undone = 0
+        const c = {redo: () => { if (fail) { m.record({redo: () => undefined, undo: () => undefined}); throw new Error('e') } }, undo: () => { undone++ }}
+        expect(() => m.execute(c)).toThrow('e')
+        fail = false
+        m.execute(c)
+        m.undo()
+        await m.settled()
+        expect(undone).toBe(1)
+    })
+
+    it('execute(): a failed run of a command does not stop the undo of its earlier run', async() => {
+        const m = manager()
+        let fail = false
+        let undone = 0
+        const c = {redo: () => { if (fail) { m.record({redo: () => undefined, undo: () => undefined}); throw new Error('e') } }, undo: () => { undone++ }}
+        m.execute(c)
+        fail = true
+        expect(() => m.execute(c)).toThrow('e')
+        m.undo() // the child
+        m.undo() // the first, successful run of c
+        await m.settled()
+        expect(undone).toBe(1)
+    })
+
     it('reset() resolves a settled() taken before it, while a command never finishes', async() => {
         const m = manager()
         m.record({redo: () => undefined, undo: () => new Promise<void>(() => undefined)}) // never settles
