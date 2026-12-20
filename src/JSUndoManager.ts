@@ -168,7 +168,8 @@ export class JSUndoManager {
     /**
      * How many commands that {@link undo}, {@link redo} and {@link execute} started have not finished: the async one
      * running and the ones waiting after it. A command that is done when it returns never counts, so this stays 0 for
-     * sync commands. The change listeners get the `'pending'` action each time it changes: a UI shows that the app is
+     * sync commands started from outside a command; one started from inside a running command waits after it, and
+     * counts until it has run. The change listeners get the `'pending'` action each time it changes: a UI shows that the app is
      * still busy (like "Undoing…") while it is above 0, and {@link settled} resolves when it is back to 0.
      */
     get pending(): number {
@@ -269,6 +270,10 @@ export class JSUndoManager {
     removeChangeListener(listener: (e: JSUndoManagerChangeEvent) => void): void {
         this._changeListeners.delete(listener)
     }
+
+    // the commands execute() took back after they failed: an undo or redo of one that was queued does not run. A command
+    // recorded again leaves it
+    private _removed = new WeakSet<JSUndoManagerCommand>()
 
     // counts the change events, so execute() knows if the listeners saw a step it takes off again
     private _changeCount = 0
@@ -471,6 +476,8 @@ export class JSUndoManager {
             }
             const i = this.stack[at] === command ? at : this.stack.lastIndexOf(command)
             if (i >= 0) {
+                // an undo or redo of it queued while it ran (it undid itself from inside) does not run
+                this._removed.add(command)
                 this.stack.splice(i, 1)
                 if (this.sp >= i) this.sp--
                 // the listeners saw the stack with it (a step recorded from inside): tell them it is gone
@@ -499,6 +506,7 @@ export class JSUndoManager {
 
     _record(command: JSUndoManagerCommand, notify = true) {
         if(!this.enabled) return
+        this._removed.delete(command)
         // if (this.transaction.isInProgress())
         //     return this.transaction._record(command);
 
@@ -553,7 +561,8 @@ export class JSUndoManager {
         this.sp--;
 
         // the preset is resolved when the command runs: after the one running now, for an async one
-        this._run(() => this._rc(command).undo());
+        // skipped when execute() took the command back while this waited (it failed after undoing itself from inside)
+        this._run(() => this._removed.has(command) ? undefined : this._rc(command).undo());
         this._changed('undo', command);
 
         return this;
@@ -588,7 +597,7 @@ export class JSUndoManager {
 
         this.sp++;
 
-        this._run(() => this._rc(command).redo());
+        this._run(() => this._removed.has(command) ? undefined : this._rc(command).redo());
         this._changed('redo', command);
 
         return this;

@@ -5,7 +5,7 @@
 ### Features
 
 - **Undo:** `JSUndoManager.settled()` resolves when the commands that `undo`, `redo` and `execute` started have finished.
-- **Undo:** `JSUndoManager.pending` counts those commands that have not finished: the async one running and the ones waiting after it. The change listeners get the new `'pending'` action each time it changes, so an app can show "Undoing…" while a slow step runs. Sync commands never change it. A listener that treats every event as a change of the stack (a dirty flag, an autosave) skips `'pending'`.
+- **Undo:** `JSUndoManager.pending` counts those commands that have not finished: the async one running and the ones waiting after it. The change listeners get the new `'pending'` action each time it changes, so an app can show "Undoing…" while a slow step runs. Sync commands started from outside a command never change it (one started from inside a running command waits after it, and counts until it has run). A listener that treats every event as a change of the stack (a dirty flag, an autosave) skips `'pending'`.
 - **Undo:** the type of the change events, `JSUndoManagerChangeEvent`, is exported.
 - **Dialogs:** `toast()` returns the toast (`IDialogToast`), whose `close()` removes it before its time, like an "Undoing…" toast once the undo is done. `IDialogWrapper.toast` may still return nothing (the browser's wrapper shows no toast), so a caller writes `toast(...)?.close()`.
 
