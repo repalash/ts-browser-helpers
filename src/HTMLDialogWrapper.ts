@@ -229,7 +229,7 @@ function showToast(message: string, {kind = 'info', duration, container = docume
         if (removeOld) removeOld()
         else old.remove()
     }
-    return {close: remove}
+    return {close: remove, update: (m: string) => { text.textContent = m }}
 }
 
 /**

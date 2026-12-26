@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.26.0
+
+### Features
+
+- **Dialogs:** the toast that `toast()` returns has `update(message)`, which changes its text in place, without a new toast or its animation: a count that goes down ("Undoing… (2 more waiting)", then "(1 more waiting)") no longer closes the toast and slides a new one in each time. Its time and its button stay; nothing happens when it is gone. `IDialogToast.update` is optional, so an app's wrapper that returns only `close` still fits; a caller closes and shows a new toast when it is missing.
+
 ## 0.25.0
 
 ### Features

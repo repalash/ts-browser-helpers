@@ -44,6 +44,18 @@ describe('htmlDialogWrapper.toast: the returned toast', () => {
         expect(texts()).toEqual(['other'])
     })
 
+    it('update() changes its text in place: the same element, no new toast, its button stays', () => {
+        const t = htmlDialogWrapper.toast!('Undoing… (2 more waiting)', {duration: 0, action})
+        const element = document.querySelector('.dialog-toast')
+        t?.update?.('Undoing… (1 more waiting)')
+        expect(texts()).toEqual(['Undoing… (1 more waiting)'])
+        expect(document.querySelector('.dialog-toast')).toBe(element)
+        expect(document.querySelector('.dialog-toast-action')?.textContent).toBe('Retry')
+        t?.close()
+        t?.update?.('after close') // does nothing, and does not bring it back
+        expect(texts()).toEqual([])
+    })
+
     it('close() after a newer toast took it out does nothing', () => {
         const t = htmlDialogWrapper.toast!('a', {duration: 0})
         for (const m of ['b', 'c', 'd']) htmlDialogWrapper.toast!(m, {duration: 0})

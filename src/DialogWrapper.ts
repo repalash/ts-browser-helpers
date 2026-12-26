@@ -48,6 +48,13 @@ export interface IDialogToastOptions {
 export interface IDialogToast {
     /** Removes the toast now; nothing happens when it is already gone (its time ran out, a click, a newer toast) */
     close: () => void
+    /**
+     * Changes the text of the toast in place, without a new toast or its animation, like a count that goes down
+     * ("Undoing… (2 more waiting)", then "(1 more waiting)"). Its time and its button stay. Nothing happens when it is
+     * already gone. Optional: a wrapper whose toasts cannot change leaves it out, and a caller closes the toast and shows
+     * a new one instead.
+     */
+    update?: (message: string) => void
 }
 
 /**
